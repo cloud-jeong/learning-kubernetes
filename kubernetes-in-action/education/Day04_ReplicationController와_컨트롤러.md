@@ -1,0 +1,358 @@
+# Day 4. Pod를 살아 있게 유지하기: Probe, ReplicaSet, DaemonSet, Job
+
+> 책 범위: 4장 Replication and other controllers: deploying managed pods
+> 실습 코드: `../Chapter04/` (이 `education` 폴더 기준 경로)
+
+## 학습 목표
+1. Liveness Probe로 "살아 있지만 고장 난" 컨테이너를 재시작하게 할 수 있다.
+2. ReplicationController/ReplicaSet이 Pod 개수를 유지하는 원리(조정 루프)를 설명할 수 있다.
+3. DaemonSet, Job, CronJob을 언제 쓰는지 구분할 수 있다.
+
+## 시간표 (90분)
+
+| 시간 | 내용 |
+|---|---|
+| 0:00–0:05 | Day 3 복습 |
+| 0:05–0:15 | Liveness Probe |
+| 0:15–0:35 | ReplicationController와 ReplicaSet |
+| 0:35–0:50 | DaemonSet, Job, CronJob |
+| 0:50–0:55 | 휴식 |
+| 0:55–1:25 | 실습 |
+| 1:25–1:30 | 정리 & 퀴즈 |
+
+---
+
+## 1. Pod를 건강하게 유지하기 (4.1절)
+
+### 1.1 Kubelet의 기본 재시작
+컨테이너 프로세스가 **죽으면**(크래시) 그 노드의 Kubelet이 자동으로 재시작합니다.
+그런데 프로세스는 살아 있는데 **응답을 못 하는 경우**(무한 루프, 데드락, 메모리 부족 오류 후 멈춤)는 어떻게 알까요?
+
+### 1.2 Liveness Probe
+Kubelet이 주기적으로 컨테이너를 **검사**하고, 실패하면 컨테이너를 재시작합니다.
+
+| 방식 | 성공 조건 |
+|---|---|
+| **HTTP GET** | 응답 코드 2xx / 3xx |
+| **TCP 소켓** | 포트 연결 성공 |
+| **Exec** | 컨테이너 안에서 실행한 명령의 종료 코드 0 |
+
+```yaml
+# Chapter04/kubia-liveness-probe-initial-delay.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubia-liveness
+spec:
+  containers:
+  - image: luksa/kubia-unhealthy   # 5번째 요청부터 500 에러를 내는 앱
+    name: kubia
+    livenessProbe:
+      httpGet:
+        path: /
+        port: 8080
+      initialDelaySeconds: 15      # 앱 시작 시간을 고려해 첫 검사를 늦춤
+```
+
+```bash
+kubectl get po kubia-liveness      # RESTARTS 숫자가 늘어남
+kubectl describe po kubia-liveness # Last State: Terminated, Exit Code: 137 (=128+9, SIGKILL)
+```
+
+**좋은 Liveness Probe 만들기**
+- `/health` 같은 전용 엔드포인트를 만들고, **앱 내부만** 확인 (DB 같은 외부 의존성 X → 외부 장애로 내 앱이 계속 재시작됨).
+- 가볍게. 1초 안에 응답.
+- `initialDelaySeconds` 를 꼭 설정 (시작이 느린 앱은 최신 버전의 `startupProbe` 사용).
+- 앱 안에서 재시도 로직을 넣지 말 것 — 실패 횟수는 `failureThreshold` 로 조정.
+
+> ⚠️ 한계: Liveness Probe는 **Kubelet**이 수행합니다. **노드 자체가 죽으면** Kubelet도 죽으므로 아무것도 못 합니다. → 그래서 **컨트롤러**가 필요합니다.
+
+---
+
+## 2. ReplicationController (4.2절)
+
+### 2.1 하는 일
+지정한 라벨 셀렉터에 맞는 Pod가 **항상 원하는 개수만큼** 실행되도록 보장합니다.
+
+![그림 4.1](./images/fig04_01.png)
+*📖 Kubernetes in Action 그림 4.1 (p.91) — 노드가 고장 나면, 컨트롤러가 관리하는 Pod만 다른 노드에 새로 만들어진다. 직접 만든 Pod A는 그냥 사라진다*
+
+### 2.2 조정 루프 (Reconciliation Loop)
+쿠버네티스 컨트롤러의 공통 동작 원리입니다. **"원하는 상태"와 "현재 상태"를 계속 비교해 맞춘다.**
+
+![그림 4.2](./images/fig04_02.png)
+*📖 Kubernetes in Action 그림 4.2 (p.92) — 셀렉터에 맞는 Pod를 찾는다 → 개수 비교 → 적으면 템플릿으로 생성, 많으면 삭제*
+
+### 2.3 세 가지 구성요소
+
+![그림 4.3](./images/fig04_03.png)
+*📖 Kubernetes in Action 그림 4.3 (p.92) — ReplicationController의 세 요소: Pod 셀렉터(app=kubia), 복제본 수(3), Pod 템플릿*
+
+```yaml
+# Chapter04/kubia-rc.yaml
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: kubia
+spec:
+  replicas: 3            # 원하는 개수
+  selector:
+    app: kubia           # 어떤 Pod를 관리할지
+  template:              # 새로 만들 Pod의 모양
+    metadata:
+      labels:
+        app: kubia       # 셀렉터와 반드시 일치
+    spec:
+      containers:
+      - name: kubia
+        image: luksa/kubia
+        ports:
+        - containerPort: 8080
+```
+
+### 2.4 동작 확인
+**Pod가 사라지면 → 새로 만든다**
+
+![그림 4.4](./images/fig04_04.png)
+*📖 Kubernetes in Action 그림 4.4 (p.96) — Pod 하나가 사라지면 컨트롤러가 개수가 부족한 것을 보고 새 Pod를 만든다*
+
+**Pod의 라벨을 바꾸면 → 관리 대상에서 빠진다**
+```bash
+kubectl label pod <pod> app=foo --overwrite   # 이 Pod는 관리 대상에서 빠지고, 새 Pod가 하나 생김
+```
+
+![그림 4.5](./images/fig04_05.png)
+*📖 Kubernetes in Action 그림 4.5 (p.100) — 라벨을 바꿔 Pod를 컨트롤러 범위에서 빼기. 디버깅할 때 유용 (문제 Pod를 격리해 두고 분석)*
+
+**템플릿을 바꾸면 → 기존 Pod는 그대로, 새로 만드는 Pod부터 적용**
+
+![그림 4.6](./images/fig04_06.png)
+*📖 Kubernetes in Action 그림 4.6 (p.101) — 템플릿 변경은 이후에 만들어지는 Pod에만 적용된다. 기존 Pod를 지워야 새 버전이 생긴다*
+
+**스케일링**
+```bash
+kubectl scale rc kubia --replicas=10
+kubectl edit rc kubia      # spec.replicas 수정
+```
+
+**컨트롤러만 지우고 Pod는 남기기**
+```bash
+kubectl delete rc kubia --cascade=false    # 책 (구버전)
+kubectl delete rc kubia --cascade=orphan   # ⚠️ 최신 버전
+```
+
+![그림 4.7](./images/fig04_07.png)
+*📖 Kubernetes in Action 그림 4.7 (p.104) — --cascade=orphan으로 컨트롤러를 지우면 Pod는 관리자 없이 남는다*
+
+---
+
+## 3. ReplicaSet (4.3절)
+ReplicationController의 **후속 버전**. 동작은 같고 **셀렉터가 더 강력**합니다.
+
+```yaml
+# Chapter04/kubia-replicaset.yaml (최신 apiVersion으로 수정)
+apiVersion: apps/v1          # 책: apps/v1beta2
+kind: ReplicaSet
+metadata:
+  name: kubia
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: kubia
+  template:
+    metadata:
+      labels:
+        app: kubia
+    spec:
+      containers:
+      - name: kubia
+        image: luksa/kubia
+```
+
+```yaml
+# matchExpressions: In, NotIn, Exists, DoesNotExist
+selector:
+  matchExpressions:
+  - key: app
+    operator: In
+    values: [kubia]
+```
+
+> 💡 실무에서는 ReplicaSet도 **직접 만들지 않습니다.** Deployment(Day 8)가 ReplicaSet을 만들어 관리합니다. 하지만 동작 원리는 꼭 알아야 합니다.
+
+---
+
+## 4. DaemonSet: 노드마다 Pod 하나 (4.4절)
+로그 수집기, 모니터링 에이전트, kube-proxy처럼 **모든 노드(또는 일부 노드)에 정확히 하나씩** 실행해야 하는 경우.
+
+![그림 4.8](./images/fig04_08.png)
+*📖 Kubernetes in Action 그림 4.8 (p.108) — DaemonSet은 노드마다 Pod를 하나씩만 실행. ReplicaSet은 클러스터 전체에 흩어 놓는다*
+
+- 노드가 추가되면 → 자동으로 Pod 생성. 노드가 빠지면 → 함께 삭제.
+- **스케줄러를 거치지 않던** 시절도 있었지만 현재는 스케줄러를 사용합니다. 결과는 같음: 노드당 1개.
+- `nodeSelector` 로 특정 노드에만 실행 가능.
+
+![그림 4.9](./images/fig04_09.png)
+*📖 Kubernetes in Action 그림 4.9 (p.110) — disk=ssd 라벨이 있는 노드에만 ssd-monitor DaemonSet의 Pod를 배치*
+
+```yaml
+# Chapter04/ssd-monitor-daemonset.yaml (apiVersion 최신화)
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ssd-monitor
+spec:
+  selector:
+    matchLabels:
+      app: ssd-monitor
+  template:
+    metadata:
+      labels:
+        app: ssd-monitor
+    spec:
+      nodeSelector:
+        disk: ssd
+      containers:
+      - name: main
+        image: luksa/ssd-monitor
+```
+
+---
+
+## 5. Job: 끝나는 작업 (4.5절)
+ReplicaSet/DaemonSet의 Pod는 **계속 실행**되어야 합니다(끝나면 다시 시작). 반면 배치 작업처럼 **완료되면 끝나야** 하는 일은 Job을 씁니다.
+
+![그림 4.10](./images/fig04_10.png)
+*📖 Kubernetes in Action 그림 4.10 (p.113) — Job이 관리하는 Pod는 성공적으로 끝날 때까지 다시 스케줄된다. 직접 만든 Pod는 노드 장애 시 그냥 사라짐*
+
+```yaml
+# Chapter04/batch-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-job
+spec:
+  template:
+    metadata:
+      labels:
+        app: batch-job
+    spec:
+      restartPolicy: OnFailure   # Job은 Always 불가 (OnFailure 또는 Never)
+      containers:
+      - name: main
+        image: luksa/batch-job   # 2분 동안 작업 후 종료
+```
+
+| 필드 | 의미 |
+|---|---|
+| `completions: 5` | 성공해야 하는 Pod 수 (순차 실행) |
+| `parallelism: 2` | 동시에 실행할 Pod 수 |
+| `activeDeadlineSeconds` | 최대 실행 시간 |
+| `backoffLimit` | 실패 시 재시도 횟수 (기본 6) |
+
+## 6. CronJob: 정해진 시간에 Job 실행 (4.6절)
+```yaml
+# Chapter04/cronjob.yaml (최신 apiVersion)
+apiVersion: batch/v1          # 책: batch/v1beta1
+kind: CronJob
+metadata:
+  name: batch-job-every-fifteen-minutes
+spec:
+  schedule: "0,15,30,45 * * * *"   # 분 시 일 월 요일 (리눅스 cron 형식)
+  startingDeadlineSeconds: 15      # 예정 시각보다 15초 넘게 늦으면 실행 안 함
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: periodic-batch-job
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: main
+            image: luksa/batch-job
+```
+
+> ⚠️ CronJob은 드물게 Job을 **두 번 만들거나 건너뛸 수 있습니다.** 작업은 여러 번 실행돼도 안전하게(멱등성) 만드세요.
+
+### 컨트롤러 선택 요약
+| 상황 | 사용 |
+|---|---|
+| 웹 서버처럼 N개를 계속 실행 | ReplicaSet (실무: **Deployment**) |
+| 노드마다 1개 | **DaemonSet** |
+| 한 번 실행하고 끝 | **Job** |
+| 주기적으로 실행 | **CronJob** |
+
+---
+
+## 7. 실습 (30분)
+
+```bash
+cd ../Chapter04          # education 폴더에서 시작
+
+# 1) Liveness Probe
+kubectl create -f kubia-liveness-probe-initial-delay.yaml
+kubectl get po kubia-liveness -w        # 1~2분 후 RESTARTS 증가 (Ctrl+C로 종료)
+kubectl describe po kubia-liveness | grep -A5 "Last State"
+kubectl logs kubia-liveness --previous
+
+# 2) ReplicationController
+kubectl create -f kubia-rc.yaml
+kubectl get rc,po --show-labels
+kubectl delete po <pod 하나>  &&  kubectl get po    # 바로 새 Pod 생성
+kubectl label po <pod 하나> app=foo --overwrite     # 관리 대상에서 빼기
+kubectl get po -L app                               # 4개가 됨 (3개 + 빠진 1개)
+kubectl scale rc kubia --replicas=5
+kubectl delete rc kubia --cascade=orphan            # Pod는 남는다
+kubectl get po
+
+# 3) ReplicaSet이 남겨진 Pod를 "입양"
+sed 's#apps/v1beta2#apps/v1#' kubia-replicaset.yaml | kubectl apply -f -
+kubectl get rs,po                                   # 새 Pod 없이 기존 Pod 3개를 관리
+
+# 4) DaemonSet
+sed 's#apps/v1beta2#apps/v1#' ssd-monitor-daemonset.yaml | kubectl apply -f -
+kubectl get ds                                      # DESIRED 0 (disk=ssd 노드가 없음)
+kubectl label node <워커노드> disk=ssd
+kubectl get ds,po -o wide                           # 그 노드에 Pod 생김
+kubectl label node <워커노드> disk=hdd --overwrite  # Pod 사라짐
+
+# 5) Job
+kubectl create -f batch-job.yaml
+kubectl get jobs,po -w                              # 2분 후 COMPLETIONS 1/1, Pod Completed
+kubectl logs job/batch-job
+kubectl create -f multi-completion-parallel-batch-job.yaml
+kubectl get po -w
+
+# 정리
+kubectl delete rs kubia; kubectl delete ds ssd-monitor; kubectl delete job --all; kubectl delete po --all
+kubectl label node <워커노드> disk-
+```
+
+---
+
+## 정리
+- **Liveness Probe**: 살아 있지만 고장 난 컨테이너를 Kubelet이 재시작. 노드 장애는 못 막음.
+- **ReplicationController/ReplicaSet**: 셀렉터 + 복제본 수 + 템플릿. 조정 루프로 개수 유지. 노드 장애 시 다른 노드에 재생성.
+- Pod와 컨트롤러는 **라벨로만** 연결됨 → 라벨을 바꾸면 관계가 바뀜.
+- **DaemonSet**: 노드당 1개 / **Job**: 완료되면 끝 / **CronJob**: 주기 실행.
+
+## 퀴즈
+1. Liveness Probe 실패 시 누가 무엇을 하나?
+2. Liveness Probe에서 DB 연결까지 검사하면 생기는 문제는?
+3. ReplicaSet의 템플릿 이미지를 v2로 바꾸면 기존 Pod는?
+4. 로그 수집 에이전트를 모든 노드에 하나씩 띄우려면?
+5. Job의 Pod에 `restartPolicy: Always`를 쓸 수 없는 이유는?
+
+<details><summary>정답</summary>
+
+1. 해당 노드의 Kubelet이 컨테이너를 재시작한다 (Pod는 그대로).
+2. DB 장애 때 내 앱 컨테이너들이 모두 계속 재시작된다. 재시작해도 해결되지 않는다.
+3. 그대로 v1. 새로 만드는 Pod부터 v2가 적용된다.
+4. DaemonSet.
+5. Job은 완료되면 끝나야 하는데, Always는 끝난 컨테이너를 다시 시작하기 때문.
+</details>
+
+## 다음 시간 예고
+Pod가 여러 개고 계속 바뀌는데, 클라이언트는 어디로 접속해야 할까요? **Service**를 배웁니다.
