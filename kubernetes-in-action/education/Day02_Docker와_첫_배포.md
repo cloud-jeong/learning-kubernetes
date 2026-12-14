@@ -263,3 +263,130 @@ kubectl delete svc kubia-http && kubectl delete deployment kubia
 
 ## 다음 시간 예고
 Pod를 명령어가 아니라 **YAML로** 직접 만들고, 라벨·네임스페이스로 정리하는 법을 배웁니다.
+
+---
+
+## 부록. Dockerfile 모범 사례 요약 (Docker 공식 문서 기준)
+
+> 출처: Docker 공식 문서 **"Building best practices"** — https://docs.docker.com/build/building/best-practices/
+> 책 범위 밖의 보충 자료입니다. 책의 kubia Dockerfile은 개념 설명용이라 아주 단순하므로, 실무에서는 아래 권장 사항을 따르세요.
+
+### A.1 일반 권장 사항 (General best practices)
+
+| # | 권장 사항 | 요점 |
+|---|---|---|
+| 1 | **멀티 스테이지 빌드 사용** | 빌드 단계와 실행 단계를 나눠, 최종 이미지에는 실행에 필요한 것만 남긴다. 스테이지는 병렬로 빌드될 수 있다. 공통 부분은 **재사용 스테이지**로 만들어 한 번만 빌드한다. |
+| 2 | **알맞은 베이스 이미지 선택** | 신뢰할 수 있는 출처(**Docker Official Images**, Verified Publisher, Docker-Sponsored Open Source)의 이미지를 쓴다. 요구 사항을 만족하는 **최소 이미지**를 고른다. 빌드·테스트용과 운영용 이미지를 따로 두는 것도 고려한다. |
+| 3 | **이미지를 자주 다시 빌드** | 이미지는 빌드 시점의 스냅샷이다. 보안 업데이트를 반영하려면 주기적으로 다시 빌드한다. `--pull`은 새 베이스 이미지를 받아 오고, `--no-cache`는 모든 레이어를 다시 실행한다. |
+| 4 | **`.dockerignore`로 제외** | 빌드와 관계없는 파일을 빌드 컨텍스트에서 뺀다. `.gitignore`와 같은 패턴 문법을 쓴다. |
+| 5 | **일회용(ephemeral) 컨테이너** | 컨테이너는 최소한의 설정만으로 멈추고, 지우고, 새로 만들 수 있어야 한다. (12-Factor App의 "Processes") |
+| 6 | **불필요한 패키지 설치 금지** | "있으면 좋을 것 같은" 패키지는 넣지 않는다. 예: DB 이미지에 텍스트 편집기. 복잡도, 의존성, 크기, 빌드 시간이 모두 줄어든다. |
+| 7 | **애플리케이션 분리** | 컨테이너 하나는 **관심사 하나**만 맡는다. 웹 앱, DB, 캐시는 각각 다른 컨테이너로 나눈다. "컨테이너당 프로세스 하나"는 엄격한 규칙이 아니라 **경험칙**이다. |
+| 8 | **여러 줄 인자 정렬** | 패키지 목록 같은 여러 줄 인자를 알파벳순으로 정렬하면 중복을 막고 리뷰하기 쉽다. |
+| 9 | **빌드 캐시 활용** | Docker는 명령을 위에서부터 차례로 실행하며 캐시를 재사용한다. 어떤 변경이 캐시를 무효화하는지 이해해야 빌드가 빨라진다. |
+| 10 | **베이스 이미지 버전 고정** | 태그는 바뀔 수 있다(`alpine:3.21`도 다른 패치 버전을 가리킬 수 있음). 완전히 고정하려면 **digest**로 지정한다. 대신 보안 패치를 직접 반영해야 하므로 Docker Scout나 Dependabot으로 업데이트를 관리한다. |
+| 11 | **CI에서 빌드·테스트** | 소스가 바뀌거나 PR이 올라오면 GitHub Actions 같은 CI 파이프라인이 자동으로 이미지를 빌드·태그·테스트하게 한다. |
+
+```bash
+# 3. 새 베이스 이미지를 받고, 모든 단계를 처음부터 다시 실행
+docker build --pull --no-cache -t my-image:my-tag .
+```
+
+```dockerfile
+# 10. digest로 베이스 이미지 고정
+FROM alpine:3.21@sha256:a8560b36e8b8210634f77d9f7f9efd7ffa463e380b75e2e74aff4511df3ef88c
+```
+
+### A.2 Dockerfile 명령별 권장 사항 (Dockerfile instructions)
+
+| 명령 | 권장 사항 |
+|---|---|
+| **FROM** | 가능하면 최신 **공식 이미지**를 쓴다. 공식 문서는 작고(6MB 미만) 잘 관리되는 **Alpine**을 권장한다. |
+| **LABEL** | 프로젝트, 버전, 라이선스 같은 메타데이터를 기록한다. 공백이 있는 값은 따옴표로 감싼다. |
+| **RUN** | 길면 `\`로 줄을 나누고 `&&`로 잇는다. heredoc(`RUN <<EOF`)도 쓸 수 있다. |
+| RUN: apt-get | `apt-get update`와 `apt-get install`은 **반드시 같은 RUN**에서 실행한다. 따로 쓰면 캐시 때문에 오래된 패키지 목록이 쓰인다. 마지막에 `rm -rf /var/lib/apt/lists/*`로 크기를 줄인다. |
+| RUN: 파이프 | `sh -c`는 파이프의 **마지막 명령의 종료 코드만** 본다. 앞 명령의 실패도 잡으려면 `set -o pipefail &&`를 붙인다. dash처럼 pipefail을 지원하지 않는 셸에서는 `RUN ["/bin/bash", "-c", "set -o pipefail && ..."]` 형식을 쓴다. |
+| **CMD** | 거의 항상 **exec 형식** `CMD ["실행파일", "인자"]`를 쓴다. 서비스 이미지 예: `CMD ["apache2", "-DFOREGROUND"]`. |
+| **EXPOSE** | 애플리케이션이 전통적으로 쓰는 포트를 적는다(Apache 80, MongoDB 27017). |
+| **ENV** | `PATH`를 확장하거나 버전 번호를 지정할 때 쓴다. ⚠️ ENV 한 줄이 레이어 하나가 되며, 나중에 `unset`해도 **값이 레이어에 남는다**. 잠깐만 필요한 값은 하나의 RUN 안에서 설정하고, 쓰고, 해제한다. |
+| **ADD / COPY** | 파일 복사에는 **COPY**를 쓴다. 스테이지 간 복사도 COPY를 쓴다. 원격 파일 다운로드는 **ADD**(`--checksum`으로 검증)를 쓴다. RUN 안에서 잠깐만 필요한 파일은 `RUN --mount=type=bind`로 마운트한다. |
+| **ENTRYPOINT** | 이미지의 주 명령은 ENTRYPOINT, 기본 인자는 CMD에 둔다(`ENTRYPOINT ["s3cmd"]` + `CMD ["--help"]`). 헬퍼 스크립트를 쓸 때는 마지막에 `exec "$@"`를 써서 앱이 **PID 1**이 되어 신호를 받게 한다. |
+| **VOLUME** | DB 저장소, 설정, 컨테이너가 만드는 파일처럼 **바뀌는 데이터**의 위치를 VOLUME으로 노출한다. |
+| **USER** | 권한이 필요 없는 서비스는 사용자·그룹을 만들어 **non-root로 실행**한다. 이때 UID/GID를 명시하는 것도 고려한다. `sudo`는 피하고, root로 초기화한 뒤 일반 사용자로 실행해야 하면 `gosu`를 쓴다. USER를 자주 바꾸지 않는다. |
+| **WORKDIR** | 항상 **절대 경로**를 쓴다. `RUN cd ... && ...` 대신 WORKDIR을 쓴다. |
+| **ONBUILD** | 이 이미지를 FROM으로 쓰는 자식 이미지의 빌드 때 실행된다. 언어 스택 이미지용이며, 별도 태그(예: `-onbuild`)를 붙인다. |
+
+```dockerfile
+# apt-get: update + install을 한 RUN에서, 패키지는 정렬, 목록 캐시 삭제
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# USER: 전용 사용자로 실행
+RUN groupadd -r app && useradd --no-log-init -r -g app app
+USER app
+```
+
+### A.3 쿠버네티스 관점에서 덧붙일 점 (강의 보충)
+공식 문서 내용 중 이 과정에서 다시 나오는 것들입니다.
+- **일회용 컨테이너(5)**: Pod는 언제든 지워지고 다른 노드에서 다시 만들어집니다 (Day 4).
+- **애플리케이션 분리(7)**: Pod 안의 컨테이너 구성과 같은 원리입니다 (Day 3).
+- **exec 형식과 PID 1(ENTRYPOINT)**: 앱이 SIGTERM을 받아야 Pod가 정상 종료됩니다. 받지 못하면 유예 시간(기본 30초)이 지난 뒤 강제 종료됩니다 (Day 13).
+- **non-root 실행(USER)**: Pod의 `securityContext.runAsNonRoot`와 이어집니다 (Day 11).
+- **ENV 값이 레이어에 남음**: 비밀 값은 이미지에 넣지 말고 Secret으로 주입합니다 (Day 7).
+
+### A.4 적용 예: kubia Dockerfile 개선 전/후
+
+```dockerfile
+# 책 원본 (Chapter02/kubia/Dockerfile)
+FROM node:7
+ADD app.js /app.js
+ENTRYPOINT ["node", "app.js"]
+```
+
+```dockerfile
+# 개선 버전 (Chapter02/kubia/Dockerfile.best 로 저장)
+# FROM: 공식 이미지 + Alpine, 태그 고정 (운영에서는 digest 고정도 고려)
+FROM node:22-alpine
+# WORKDIR: 절대 경로
+WORKDIR /app
+# ADD/COPY: 단순 복사는 COPY. --chown으로 실행 사용자(node)가 읽을 수 있게 함
+COPY --chown=node:node app.js .
+# USER: 베이스 이미지에 있는 일반 사용자(node)로 실행
+USER node
+# EXPOSE: 앱이 쓰는 포트
+EXPOSE 8080
+# ENTRYPOINT: exec 형식
+ENTRYPOINT ["node", "app.js"]
+```
+
+| 원본의 문제 | 공식 권장 사항 |
+|---|---|
+| `node:7`: 오래되고 큰 이미지 | 2·10번, FROM: 최신 공식 이미지, 최소 이미지, 버전 고정 |
+| `ADD app.js` | ADD/COPY: 단순 복사는 COPY |
+| 루트 디렉터리(`/`)에 복사 | WORKDIR: 절대 경로의 작업 디렉터리 사용 |
+| root로 실행 | USER: non-root로 실행 |
+
+```bash
+# 크기 비교 (Chapter02/kubia 폴더에서)
+cd ../Chapter02/kubia
+docker build -t kubia:book .
+docker build --pull -t kubia:best -f Dockerfile.best .
+docker images | grep kubia
+```
+
+> ⚠️ Dockerfile은 **줄 끝 주석을 지원하지 않습니다**. `FROM node:22-alpine  # 설명`처럼 쓰면 `#` 뒤도 인자로 처리되어 빌드가 실패합니다. 주석은 반드시 별도 줄에 쓰세요.
+>
+> 참고: kubia의 `app.js`에는 SIGTERM 처리 코드가 없습니다. 그래서 Pod를 지울 때 종료가 늦어질 수 있습니다. 실제 앱에서는 `process.on('SIGTERM', ...)`으로 신호를 처리하세요.
+
+### A.5 체크리스트 (빌드 전 확인)
+- [ ] 신뢰할 수 있는 **최소 베이스 이미지**이고 버전이 고정되어 있나?
+- [ ] **멀티 스테이지**로 빌드 도구를 최종 이미지에서 뺐나?
+- [ ] `.dockerignore`가 있나?
+- [ ] 불필요한 패키지가 없나? `apt-get update`와 `install`이 같은 RUN에 있나?
+- [ ] 자주 바뀌는 단계가 아래쪽에 있어 **캐시**를 잘 활용하나?
+- [ ] 비밀 값이 `ENV`나 레이어에 남지 않나?
+- [ ] **non-root USER**로 실행하나?
+- [ ] `CMD`/`ENTRYPOINT`가 **exec 형식**인가?
+- [ ] 정기적으로 `--pull` 해서 **다시 빌드**하고 있나? (CI)
