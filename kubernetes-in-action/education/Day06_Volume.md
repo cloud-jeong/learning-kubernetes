@@ -1,26 +1,10 @@
 # Day 6. Volume: 컨테이너에 디스크 붙이기
 
-> 책 범위: 6장 Volumes: attaching disk storage to containers
-> 실습 코드: `../Chapter06/` (이 `education` 폴더 기준 경로)
-
 ## 학습 목표
 1. 컨테이너 파일시스템이 재시작 시 사라지는 이유와 Volume의 필요성을 설명할 수 있다.
 2. emptyDir, hostPath 볼륨을 사용할 수 있다.
 3. PersistentVolume(PV) / PersistentVolumeClaim(PVC)으로 스토리지를 분리하는 이유를 안다.
 4. StorageClass로 동적 프로비저닝을 할 수 있다.
-
-## 시간표 (90분)
-
-| 시간 | 내용 |
-|---|---|
-| 0:00–0:05 | Day 5 복습 |
-| 0:05–0:15 | Volume 개념과 종류 |
-| 0:15–0:25 | emptyDir, gitRepo, hostPath |
-| 0:25–0:35 | 영구 스토리지 직접 연결 (NFS, 클라우드 디스크) |
-| 0:35–0:50 | PV, PVC, StorageClass, 동적 프로비저닝 |
-| 0:50–0:55 | 휴식 |
-| 0:55–1:25 | 실습: MongoDB 데이터 유지 |
-| 1:25–1:30 | 정리 & 퀴즈 |
 
 ---
 
@@ -31,6 +15,7 @@
 - 같은 Pod의 컨테이너끼리도 파일시스템이 **따로**입니다.
 
 ![그림 6.1](./images/fig06_01.png)
+
 *📖 Kubernetes in Action 그림 6.1 (p.161) — 같은 Pod의 컨테이너 3개가 저장소를 공유하지 않으면 각자 자기 파일만 볼 수 있다*
 
 ### 1.2 Volume
@@ -38,6 +23,7 @@
 - Pod와 생명주기를 같이 합니다 (Pod가 만들어질 때 생기고, 삭제될 때 정리됨). **컨테이너가 재시작돼도 유지**됩니다.
 
 ![그림 6.2](./images/fig06_02.png)
+
 *📖 Kubernetes in Action 그림 6.2 (p.161) — 컨테이너 3개가 볼륨 2개(publicHtml, logVol)를 각자 다른 경로에 마운트해 공유*
 
 ### 1.3 Volume 종류 (일부)
@@ -107,6 +93,7 @@ spec:
 노드와 상관없이 데이터가 유지되려면 **네트워크 스토리지**(NFS, 클라우드 디스크)가 필요합니다.
 
 ![그림 6.5](./images/fig06_05.png)
+
 *📖 Kubernetes in Action 그림 6.5 (p.172) — MongoDB 컨테이너 하나가 외부 GCE Persistent Disk를 참조하는 볼륨을 마운트*
 
 ```yaml

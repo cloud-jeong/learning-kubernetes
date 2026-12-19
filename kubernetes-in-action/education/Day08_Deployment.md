@@ -1,25 +1,10 @@
 # Day 8. Deployment: 무중단으로 앱 업데이트하기
 
-> 책 범위: 9장 Deployments: updating applications declaratively
-> 실습 코드: `../Chapter09/` (이 `education` 폴더 기준 경로)
-
 ## 학습 목표
 1. Pod를 새 버전으로 바꾸는 여러 방법과 각각의 문제점을 설명할 수 있다.
 2. Deployment로 롤링 업데이트를 하고, 진행 상황을 확인하고, 롤백할 수 있다.
 3. maxSurge / maxUnavailable로 업데이트 속도를 조절할 수 있다.
 4. minReadySeconds와 Readiness Probe로 잘못된 버전의 배포를 막을 수 있다.
-
-## 시간표 (90분)
-
-| 시간 | 내용 |
-|---|---|
-| 0:00–0:05 | Day 7 복습 |
-| 0:05–0:20 | 업데이트 방법 비교: 삭제 후 생성, 블루/그린, 롤링 |
-| 0:20–0:30 | 옛날 방식: kubectl rolling-update (왜 사라졌나) |
-| 0:30–0:50 | Deployment: 생성, 업데이트, 롤백, 속도 조절, 잘못된 버전 막기 |
-| 0:50–0:55 | 휴식 |
-| 0:55–1:25 | 실습: v1 → v2 → v3(버그) → 롤백 |
-| 1:25–1:30 | 정리 & 퀴즈 |
 
 ---
 
