@@ -1,26 +1,10 @@
 # Day 5. Service: 클라이언트가 Pod를 찾고 접속하게 하기
 
-> 책 범위: 5장 Services: enabling clients to discover and talk to pods
-> 실습 코드: `../Chapter05/` (이 `education` 폴더 기준 경로)
-
 ## 학습 목표
 1. Service가 왜 필요한지, 어떻게 Pod를 찾는지(셀렉터, Endpoints) 설명할 수 있다.
 2. 클러스터 내부에서 DNS 이름으로 Service에 접속할 수 있다.
 3. NodePort, LoadBalancer, Ingress의 차이를 구분할 수 있다.
 4. Readiness Probe와 Liveness Probe의 차이를 설명할 수 있다.
-
-## 시간표 (90분)
-
-| 시간 | 내용 |
-|---|---|
-| 0:00–0:05 | Day 4 복습 |
-| 0:05–0:20 | Service 기본, 서비스 찾기(환경변수, DNS) |
-| 0:20–0:25 | 외부 서비스 연결(Endpoints, ExternalName) |
-| 0:25–0:40 | 외부에 노출: NodePort, LoadBalancer, Ingress |
-| 0:40–0:50 | Readiness Probe, Headless Service |
-| 0:50–0:55 | 휴식 |
-| 0:55–1:25 | 실습 |
-| 1:25–1:30 | 정리 & 퀴즈 |
 
 ---
 
@@ -157,6 +141,8 @@ spec:
 
 ![그림 5.8](./images/fig05_08.png)
 *📖 Kubernetes in Action 그림 5.8 (p.142) — Local 정책을 쓰면 노드 단위로 나눠서, Pod가 하나인 노드의 Pod에 50%가 몰릴 수 있다*
+
+> 자세한 동작(SNAT, healthCheckNodePort, internalTrafficPolicy)은 문서 끝 **부록**을 참고하세요.
 
 ---
 
@@ -331,3 +317,93 @@ kubectl get po,endpoints kubia                          # 그 Pod만 등록
 
 ## 다음 시간 예고
 컨테이너가 재시작되면 그 안의 파일은 모두 사라집니다. 데이터를 지키는 **Volume**을 배웁니다.
+
+---
+
+## 부록. externalTrafficPolicy 자세히 보기
+
+> 책 범위 밖의 보충 자료입니다. 3.3절을 더 깊이 다룹니다. 책이 쓰인 시점에는 annotation(`service.beta.kubernetes.io/external-traffic: OnlyLocal`)으로 설정했지만, 지금은 `spec.externalTrafficPolicy` 필드를 씁니다.
+
+### C.1 한 줄 요약
+외부에서 노드로 들어온 트래픽을 **다른 노드의 Pod로도 넘길지(`Cluster`)**, **그 노드에 있는 Pod에만 보낼지(`Local`)**를 정하는 설정입니다.
+- 적용 대상: 외부 트래픽을 받는 **NodePort, LoadBalancer** 타입 (ClusterIP에는 의미 없음)
+- 값: `Cluster`(기본값), `Local`
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubia-nodeport
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local   # 기본값은 Cluster
+  selector:
+    app: kubia
+  ports:
+  - port: 80
+    targetPort: 8080
+    nodePort: 30123
+```
+
+### C.2 `Cluster` (기본값)
+```
+Client ──▶ Node A:30123 ──(kube-proxy)──▶ Pod (Node B)
+             │  SNAT: 출발지 IP를 Node A의 IP로 바꿈
+             └─ 추가 홉 발생
+```
+- 어느 노드로 들어오든 kube-proxy가 클러스터 **전체 Pod 중 하나**로 보낸다.
+- 선택된 Pod가 다른 노드에 있으면 **네트워크 홉이 하나 더** 생긴다.
+- 응답이 같은 노드를 거쳐 돌아오도록 **SNAT**을 한다 → Pod는 **클라이언트의 실제 IP를 모르고** 노드 IP만 본다.
+- 장점: Pod 수 기준으로 **고르게 분산**되고, Pod가 없는 노드로 들어와도 요청이 성공한다.
+
+### C.3 `Local`
+```
+Client ──▶ Node A:30123 ──▶ Pod (Node A)     ✅ 출발지 IP 보존, 추가 홉 없음
+Client ──▶ Node C:30123 ──▶ (로컬 Pod 없음)   ❌ 패킷 드롭
+```
+- 트래픽을 받은 **노드의 Pod로만** 보낸다.
+- SNAT이 없어 **클라이언트의 실제 IP가 보존**된다 (접근 로그, IP 기반 접근 제어, 지역 판별 등).
+- 추가 홉이 없어 지연이 줄어든다.
+
+**주의할 점**
+1. **Pod가 없는 노드로 들어온 요청은 버려진다.** NodePort로 직접 접속할 때는 Pod가 있는 노드 IP를 써야 한다.
+2. **부하가 고르지 않을 수 있다.** 로드밸런서는 노드 단위로 분산하기 때문이다 (그림 5.8).
+   ```
+   LB ─ 50% ─▶ Node A (Pod 1개)  → Pod 하나가 50%를 처리
+      └ 50% ─▶ Node B (Pod 3개)  → Pod 하나당 약 16.7%
+   ```
+   Pod Anti-Affinity나 Topology Spread Constraints로 Pod를 노드마다 고르게 배치하면 줄일 수 있다.
+
+### C.4 LoadBalancer + Local: `healthCheckNodePort`
+`type: LoadBalancer`에 `Local`을 쓰면 Kubernetes가 **`healthCheckNodePort`를 자동 할당**합니다. 각 노드의 kube-proxy가 이 포트에서 응답합니다.
+- 로컬에 Ready 상태인 Pod가 있으면 **200**
+- 없으면 **503**
+
+클라우드 로드밸런서는 이 헬스체크를 보고 **Pod가 있는 노드에만** 트래픽을 보냅니다. 그래서 C.3의 "패킷 드롭" 문제는 LoadBalancer 타입에서는 사실상 해결되고, NodePort로 직접 접속할 때만 신경 쓰면 됩니다.
+
+```bash
+kubectl get svc kubia-lb -o jsonpath='{.spec.healthCheckNodePort}'
+```
+
+### C.5 비교
+
+| 항목 | `Cluster` (기본) | `Local` |
+|---|---|---|
+| 트래픽 전달 대상 | 클러스터 전체 Pod | 받은 노드의 Pod만 |
+| 클라이언트 IP | ❌ 노드 IP로 바뀜 (SNAT) | ✅ 보존 |
+| 네트워크 홉 | 추가 홉 가능 | 없음 |
+| 부하 분산 | Pod 수 기준으로 고르게 | 노드 기준이라 불균형 가능 |
+| Pod 없는 노드로 접속 | 성공 | **실패 (드롭)** |
+| 주 사용처 | 일반 서비스 | 클라이언트 IP가 필요할 때, Ingress Controller 앞단 |
+
+실무에서 가장 흔한 사례는 **Ingress Controller(nginx 등)의 LoadBalancer Service를 `Local`로 두는 것**입니다. 그래야 애플리케이션까지 실제 클라이언트 IP가 전달됩니다. 다른 방법으로는 L7 로드밸런서의 `X-Forwarded-For` 헤더나 PROXY protocol이 있습니다.
+
+### C.6 참고: `internalTrafficPolicy`
+이름이 비슷한 `internalTrafficPolicy`는 **클러스터 내부에서 ClusterIP로 들어오는 트래픽**에 적용됩니다.
+- `Local`이면 요청을 보낸 Pod와 같은 노드의 Pod로만 보낸다.
+- DaemonSet으로 띄운 노드 로컬 에이전트(로그 수집기, DNS 캐시 등)에 접속할 때 유용하다. (Day04 DaemonSet 참고)
+
+| 설정 | 적용 대상 트래픽 |
+|---|---|
+| `externalTrafficPolicy` | 외부 → NodePort / LoadBalancer |
+| `internalTrafficPolicy` | 클러스터 내부 → ClusterIP |
