@@ -1,4 +1,4 @@
-# Kubernetes 입문 과정 – "Kubernetes in Action" 기반 (13일 × 90분)
+# Kubernetes 입문 과정 – "Kubernetes in Action" 기반 (14일 × 90분)
 
 > 참고 교재: Marko Lukša, *Kubernetes in Action* (Manning, 1판) – `kubernetes-in-action.pdf`
 > 실습 코드: 바로 상위 폴더의 `../ChapterXX/` (책의 공식 예제 코드, 아래 "폴더 구성" 참고)
@@ -24,6 +24,7 @@
 | [Day 11](./Day11_보안_RBAC_네트워크.md) | API 서버 보안(ServiceAccount, RBAC), 노드·네트워크 보안 | 12–13장 | Role/RoleBinding, NetworkPolicy |
 | [Day 12](./Day12_리소스관리_오토스케일링.md) | requests/limits, QoS, LimitRange, ResourceQuota, HPA | 14–15장 | HPA 부하 테스트 |
 | [Day 13](./Day13_고급스케줄링_모범사례.md) | Taint/Toleration, Affinity, 앱 개발 모범 사례, 쿠버네티스 확장 | 16–18장 | GPU 노드 배치, 우아한 종료 |
+| [Day 14](./Day14_TroubleShooting.md) | 트러블슈팅: 비정상 Pod 원인 찾기, sleep 디버깅, kubectl debug | 보충 | 고장 난 Pod 4종 원인 찾기 |
 
 ### 하루 90분 기본 구성
 
@@ -46,7 +47,7 @@ kubernetes-in-action/          ← 책 예제 코드 (https://github.com/luksa/k
 ├── Chapter02/ … Chapter18/
 └── education/                 ← 이 저장소 (강의 자료)
     ├── README.md
-    ├── Day01 ~ Day13 .md
+    ├── Day01 ~ Day14 .md
     └── images/
 ```
 
