@@ -16,14 +16,17 @@
 ReplicaSet은 **하나의 템플릿**으로 Pod를 찍어 냅니다. 템플릿에 PVC를 적으면 **모든 Pod가 같은 PVC**를 씁니다.
 
 ![그림 10.1](./images/fig10_01.png)
+
 _📖 Kubernetes in Action 그림 10.1 (p.281) — 같은 ReplicaSet의 모든 Pod는 같은 PVC와 PV를 사용한다_
 
 DB 복제본마다 **자기만의 저장소**가 필요한데... 우회 방법들:
 
 ![그림 10.2](./images/fig10_02.png)
+
 _📖 Kubernetes in Action 그림 10.2 (p.282) — Pod 하나마다 ReplicaSet을 하나씩 만들기 → 관리가 번거롭고 스케일 불가_
 
 ![그림 10.3](./images/fig10_03.png)
+
 _📖 Kubernetes in Action 그림 10.3 (p.282) — 하나의 볼륨 안에서 Pod마다 다른 디렉터리를 쓰기 → Pod 간 조율이 필요하고, 저장소가 병목_
 
 ### 1.2 ReplicaSet의 한계: 고정된 정체성
@@ -32,6 +35,7 @@ _📖 Kubernetes in Action 그림 10.3 (p.282) — 하나의 볼륨 안에서 Po
 - ReplicaSet의 Pod는 교체되면 **이름과 IP가 바뀝니다.**
 
 ![그림 10.4](./images/fig10_04.png)
+
 _📖 Kubernetes in Action 그림 10.4 (p.283) — Pod마다 Service와 ReplicaSet을 하나씩 두어 고정 주소를 주는 방법 → 역시 번거롭다_
 
 → 이 문제를 해결하려고 나온 것이 **StatefulSet**입니다.

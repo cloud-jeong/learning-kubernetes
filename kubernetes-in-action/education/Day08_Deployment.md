@@ -11,6 +11,7 @@
 ## 1. Pod 업데이트하기 (9.1절)
 
 ![그림 9.1](./images/fig09_01.png)
+
 *📖 Kubernetes in Action 그림 9.1 (p.251) — Kubernetes에서 실행되는 앱의 기본 구조: ReplicaSet이 Pod를 관리하고 Service가 앞에서 받는다*
 
 v1을 v2로 바꾸는 두 가지 기본 방법:
@@ -44,12 +45,15 @@ v1을 v2로 바꾸는 두 가지 기본 방법:
 책 9.2절은 `kubectl rolling-update kubia-v1 kubia-v2 --image=luksa/kubia:v2` 로 ReplicationController를 교체하는 방법을 설명합니다.
 
 ![그림 9.5](./images/fig09_05.png)
+
 *📖 Kubernetes in Action 그림 9.5 (p.257) — rolling-update 시작 직후: kubia-v1 컨트롤러와 새 kubia-v2 컨트롤러*
 
 ![그림 9.6](./images/fig09_06.png)
+
 *📖 Kubernetes in Action 그림 9.6 (p.258) — 롤링 업데이트 시작 시 kubectl이 Pod와 컨트롤러에 deployment 라벨을 추가해 둘을 구분*
 
 ![그림 9.7](./images/fig09_07.png)
+
 *📖 Kubernetes in Action 그림 9.7 (p.259) — 롤링 업데이트 중에는 Service가 옛 Pod와 새 Pod 모두에 요청을 보낸다*
 
 **이 방식이 사라진 이유**
@@ -68,6 +72,7 @@ v1을 v2로 바꾸는 두 가지 기본 방법:
 - 업데이트 로직이 **서버(컨트롤 플레인)** 에서 실행됩니다.
 
 ![그림 9.8](./images/fig09_08.png)
+
 *📖 Kubernetes in Action 그림 9.8 (p.261) — Deployment → ReplicaSet → Pod. Deployment가 ReplicaSet을 만들고, ReplicaSet이 Pod를 관리한다*
 
 ```yaml
